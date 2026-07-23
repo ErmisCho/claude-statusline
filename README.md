@@ -1,5 +1,7 @@
 # claude-statusline
 
+[![test](https://github.com/ErmisCho/claude-statusline/actions/workflows/test.yml/badge.svg)](https://github.com/ErmisCho/claude-statusline/actions/workflows/test.yml)
+
 A drop-in [Claude Code](https://claude.com/claude-code) status line: model name,
 context-window usage, and 5-hour/7-day rate-limit usage, each as a compact
 `[███·······]` bar, color-coded green/yellow/red by threshold. Optional
