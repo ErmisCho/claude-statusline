@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="130" viewBox="0 0 760 130" font-family="SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace" font-size="15">
+  <defs>
+    <clipPath id="round">
+      <rect width="760" height="130" rx="10" ry="10"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#round)">
+    <rect width="760" height="130" fill="#0d1117"/>
+    <rect width="760" height="30" fill="#161b22"/>
+    <circle cx="20" cy="15" r="6" fill="#ff5f56"/>
+    <circle cx="40" cy="15" r="6" fill="#ffbd2e"/>
+    <circle cx="60" cy="15" r="6" fill="#27c93f"/>
+    <text x="380" y="20" fill="#8b949e" font-size="12" text-anchor="middle">claude-code</text>
+  </g>
+
+  <!-- line 1: prompt -->
+  <text x="20" y="60" xml:space="preserve">
+    <tspan fill="#e6e6e6" font-weight="bold">┌─[user@host]─[</tspan><tspan fill="#d670d6" font-weight="bold">~/projects/logistics</tspan><tspan fill="#e6e6e6" font-weight="bold">]</tspan><tspan fill="#29b8db" font-weight="bold"> ╼</tspan>
+  </text>
+
+  <!-- line 2: bars -->
+  <text x="20" y="90" xml:space="preserve">
+    <tspan fill="#29b8db" font-weight="bold">└─ </tspan><tspan fill="#23d18b" font-weight="bold">Sonnet 5[████······]42%</tspan><tspan fill="#29b8db" font-weight="bold"> │ </tspan><tspan fill="#f5f543" font-weight="bold">5h[███████···]78%</tspan><tspan fill="#808080"> ↻  16:13</tspan><tspan fill="#29b8db" font-weight="bold"> │ </tspan><tspan fill="#f14c4c" font-weight="bold">7d[█████████·]93%</tspan><tspan fill="#808080"> ↻  09:06</tspan>
+  </text>
+
+  <text x="20" y="115" fill="#484f58" font-size="12">green &lt;70%   yellow &gt;=70%   red &gt;=90%</text>
+</svg>

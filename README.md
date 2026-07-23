@@ -5,10 +5,7 @@ context-window usage, and 5-hour/7-day rate-limit usage, each as a compact
 `[███·······]` bar, color-coded green/yellow/red by threshold. Optional
 Windows toast notification the moment a rate-limit window resets.
 
-```
-┌─[user@host]─[C:\path\to\project] ╼
-└─ Sonnet 5[████······]42% │ 5h[██████····]61% ↻  16:13 │ 7d[█·········]18% ↻  09:06
-```
+![screenshot](assets/screenshot.svg)
 
 No dependencies beyond the Python standard library. Works on Windows, macOS,
 and Linux — the toast notification is Windows-only and silently no-ops
