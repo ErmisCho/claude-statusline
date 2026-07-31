@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Status line: custom prompt style (user@host - path) plus color-coded
 # usage bars for context window, 5-hour rate limit, and 7-day rate limit.
-# Each rate-limit bar also shows its local reset time, and fires a Windows
-# toast notification the first time we observe that a window has rolled
-# over (resets_at moved to a new value after the old one passed). On
-# non-Windows the notification call fails silently -- bars still work.
+# Each rate-limit bar also shows its local reset time, and arms a detached
+# background waiter that fires a Windows toast at the moment that window
+# rolls over -- no focus or keystroke needed, and deduped across every open
+# session. On non-Windows the spawn fails silently -- bars still work.
 #
 # Note: Claude Code's statusline JSON does not expose a per-model (e.g.
 # Fable-only) limit -- there is no such thing. Per Anthropic's docs there is
@@ -105,9 +105,28 @@ def save_state(state):
         pass
 
 
-def notify_windows(title, message):
+def schedule_reset_toast(state, key, label, resets_at):
+    """Arm a detached waiter that toasts the moment the window rolls over.
+
+    The status line only runs when Claude Code renders, so checking the clock
+    here would delay the toast until you next touched a window. Instead we
+    hand the future reset time to a background process and let it sleep.
+
+    Every open session arms one, but they all share a mutex key derived from
+    the reset time, so the user sees exactly one toast (see notify-toast.ps1).
+
+    ponytail: the waiter dies with a logoff/reboot and that reset goes
+    unannounced. Register a scheduled task instead if that ever matters.
+    """
+    if not resets_at or state.get(key) == resets_at or time.time() >= resets_at:
+        return
+    state[key] = resets_at
+    if os.environ.get("CLAUDE_STATUSLINE_NO_NOTIFY"):
+        return
     try:
-        creationflags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+        # Detached so closing the terminal that spawned it doesn't take the
+        # pending notification down with it.
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         subprocess.Popen(
             [
                 "powershell",
@@ -115,37 +134,18 @@ def notify_windows(title, message):
                 "-ExecutionPolicy", "Bypass",
                 "-WindowStyle", "Hidden",
                 "-File", NOTIFY_SCRIPT,
-                "-Title", title,
-                "-Message", message,
+                "-Title", "Claude Code usage reset",
+                "-Message", f"Your {label} usage limit has reset -- fresh quota is available.",
+                "-AtEpoch", str(resets_at),
+                "-Once", f"ClaudeReset-{key}-{resets_at}",
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            creationflags=creationflags,
+            creationflags=flags,
         )
     except Exception:
         pass
-
-
-def check_reset_and_notify(state, key, label, resets_at):
-    """Detect a rollover to a new reset window and fire a toast once per rollover.
-
-    This only runs when the statusline itself is invoked (i.e. while Claude
-    Code is actively in use) -- there's no background watcher, so a reset
-    that happens while you're away won't notify until the next turn.
-    """
-    if resets_at is None:
-        return
-    entry = state.get(key) or {}
-    if entry.get("resets_at") != resets_at:
-        entry = {"resets_at": resets_at, "notified": False}
-    if not entry.get("notified") and time.time() >= resets_at:
-        notify_windows(
-            "Claude Code usage reset",
-            f"Your {label} usage limit has reset -- fresh quota is available.",
-        )
-        entry["notified"] = True
-    state[key] = entry
 
 
 ctx_pct = (data.get("context_window") or {}).get("used_percentage")
@@ -158,8 +158,8 @@ five_h_reset = five_h.get("resets_at")
 seven_d_reset = seven_d.get("resets_at")
 
 state = load_state()
-check_reset_and_notify(state, "five_hour", "5-hour", five_h_reset)
-check_reset_and_notify(state, "seven_day", "7-day", seven_d_reset)
+schedule_reset_toast(state, "five_hour", "5-hour", five_h_reset)
+schedule_reset_toast(state, "seven_day", "7-day", seven_d_reset)
 save_state(state)
 
 # Label the context bar with the model actually running this session (e.g.

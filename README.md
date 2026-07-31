@@ -37,11 +37,18 @@ elsewhere.
 Claude Code invokes the configured `statusLine` command on every render,
 piping a JSON payload (model, context window, rate limits, workspace) to its
 stdin. This script reads that JSON, formats three usage bars, and prints two
-lines to stdout — no polling, no background process.
+lines to stdout.
 
-Rate-limit reset detection is stored in `~/.claude/statusline-state.json`
-(auto-created) so a toast fires exactly once per window rollover, only while
-the status line is actively being invoked (i.e. while Claude Code is in use).
+The payload also carries each window's `resets_at`, so the first time a new
+one is seen the script hands it to a detached `notify-toast.ps1` that sleeps
+until then and toasts. The toast therefore arrives at the reset itself,
+whether or not a Claude window is focused. Every open session arms a waiter,
+but they share a mutex keyed on the reset time, so only one toast reaches
+you. Which reset times are already armed is remembered in
+`~/.claude/statusline-state.json` (auto-created).
+
+The waiter is an ordinary process, so a logoff or reboot before the reset
+drops that one notification.
 
 ## License
 
