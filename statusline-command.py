@@ -14,13 +14,16 @@
 # https://github.com/anthropics/claude-code/issues/27915
 # https://github.com/anthropics/claude-code/issues/34074
 
-import getpass
 import json
 import os
-import socket
-import subprocess
+import re
 import sys
 import time
+
+# Deliberately thin imports: with refreshInterval this runs every second, and
+# socket/shutil/getpass/subprocess together cost ~30ms of interpreter startup
+# per run. Each is replaced by an environment lookup, or imported lazily on
+# the rare path that needs it.
 from datetime import datetime
 
 # Windows Python defaults stdio to the console codepage (e.g. cp1252),
@@ -34,10 +37,28 @@ try:
 except Exception:
     data = {}
 
-# getpass/socket (not `whoami`/`hostname` subprocesses) so the name comes
+# The environment (not `whoami`/`hostname` subprocesses) so the name comes
 # back as plain "Administrator", not System32 whoami's "DOMAIN\Administrator".
-user = getpass.getuser() or "user"
-host = socket.gethostname() or "host"
+
+
+def whoami():
+    name = os.environ.get("USERNAME") or os.environ.get("USER")
+    if not name:
+        import getpass
+        name = getpass.getuser()
+    return name or "user"
+
+
+def hostname():
+    name = os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME")
+    if not name:
+        import socket
+        name = socket.gethostname()
+    return name or "host"
+
+
+user = whoami()
+host = hostname()
 path = (data.get("workspace") or {}).get("current_dir", "")
 
 ESC = "\033"
@@ -50,10 +71,13 @@ C_RED = f"{ESC}[1;91m"
 C_DIM = f"{ESC}[2;37m"
 RESET = f"{ESC}[0m"
 
-BAR_WIDTH = 10
+BAR_WIDTH = 10  # widest; the fit ladder below narrows it before anything else gives
 
 STATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "statusline-state.json")
 NOTIFY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notify-toast.ps1")
+ISSUE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "issue-status.py")
+ISSUE_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "issue-status-cache.json")
+ISSUE_TTL = 120
 
 
 def color_for(pct):
@@ -64,9 +88,9 @@ def color_for(pct):
     return C_GREEN
 
 
-def bar(pct):
-    filled = max(0, min(BAR_WIDTH, int(pct * BAR_WIDTH / 100)))
-    return "[" + "█" * filled + "·" * (BAR_WIDTH - filled) + "]"
+def bar(pct, width=BAR_WIDTH):
+    filled = max(0, min(width, int(pct * width / 100)))
+    return "[" + "█" * filled + "·" * (width - filled) + "]"
 
 
 def format_reset(epoch):
@@ -80,29 +104,99 @@ def format_reset(epoch):
     return f"{dt.strftime('%a')} {clock}"
 
 
-def segment(label, pct, reset_epoch):
+def segment(label, pct, reset_epoch, bar_width=BAR_WIDTH, resets=True):
+    """bar_width 0 drops the bar entirely -- the percentage still says it."""
     if pct is None:
         return f"{C_DIM}{label} --{RESET}"
     c = color_for(pct)
-    reset_str = format_reset(reset_epoch)
+    reset_str = format_reset(reset_epoch) if resets else None
     reset_part = f" {C_DIM}↻  {reset_str}{RESET}" if reset_str else ""
-    return f"{c}{label}{bar(pct)}{int(pct)}%{RESET}{reset_part}"
+    return f"{c}{label}{bar(pct, bar_width) if bar_width else ' '}{int(pct)}%{RESET}{reset_part}"
 
 
-def load_state():
+def term_width():
+    """Columns available to the status line.
+
+    Claude Code exports COLUMNS, and it is the only trustworthy source here:
+    the status-line JSON carries no width, stdout is a pipe, and opening
+    CONOUT$ allocates a fresh 120x30 console instead of reporting the real
+    window. Falls back narrow, since overshooting gets the line cut off while
+    undershooting only leaves space unused.
+    """
+    for name in ("CLAUDE_STATUSLINE_WIDTH", "COLUMNS"):
+        try:
+            return int(os.environ[name])
+        except (KeyError, ValueError):
+            pass
+    return 80
+
+
+def visible_len(s):
+    return len(re.sub(r"\033\[[0-9;]*m", "", s))
+
+
+def load_json(path):
     try:
-        with open(STATE_PATH, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return {}
 
 
-def save_state(state):
+def save_json(obj, path):
     try:
-        with open(STATE_PATH, "w", encoding="utf-8") as f:
-            json.dump(state, f)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(obj, f)
     except Exception:
         pass
+
+
+def spawn_detached(argv):
+    """Fire and forget -- survives this render, never blocks it."""
+    try:
+        import subprocess  # lazy: only the rare tick that arms a refresh pays for it
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+    except Exception:
+        pass
+
+
+def issue_counts(cwd):
+    """Cached {open, wip} for the repo at cwd, or None if not known yet.
+
+    The status line re-renders constantly, so two `gh` round-trips inline
+    would stall every keystroke. This only reads a cache file and hands the
+    refresh to a detached process, so the numbers lag by up to ISSUE_TTL.
+    """
+    if not cwd:
+        return None
+    key = os.path.abspath(cwd)
+    cache = load_json(ISSUE_CACHE)
+    entry = cache.get(key) or {}
+    if time.time() - entry.get("ts", 0) > ISSUE_TTL:
+        # Stamp before spawning, so the next render doesn't queue a second one.
+        cache[key] = dict(entry, ts=time.time())
+        save_json(cache, ISSUE_CACHE)
+        spawn_detached([sys.executable, ISSUE_SCRIPT, "--refresh", cwd])
+    # Absent until the first refresh lands, and on anything `gh` can't read
+    # (no remote, not GitHub) -- in both cases the segment just doesn't appear.
+    return entry if "open" in entry else None
+
+
+def issue_text(counts, style):
+    n, wip = counts["open"], counts.get("wip", 0)
+    c = C_YELLOW if wip else C_DIM
+    if style == "long":
+        return f"{C_DIM}GitHub Issues{RESET} ({n} open : {c}{wip} in progress{RESET})"
+    if style == "mid":
+        return f"{C_DIM}Issues{RESET} ({n} : {c}{wip} active{RESET})"
+    return f"{C_DIM}iss{RESET} {n}:{c}{wip}{RESET}"
 
 
 def schedule_reset_toast(state, key, label, resets_at):
@@ -123,29 +217,19 @@ def schedule_reset_toast(state, key, label, resets_at):
     state[key] = resets_at
     if os.environ.get("CLAUDE_STATUSLINE_NO_NOTIFY"):
         return
-    try:
-        # Detached so closing the terminal that spawned it doesn't take the
-        # pending notification down with it.
-        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        subprocess.Popen(
-            [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy", "Bypass",
-                "-WindowStyle", "Hidden",
-                "-File", NOTIFY_SCRIPT,
-                "-Title", "Claude Code usage reset",
-                "-Message", f"Your {label} usage limit has reset -- fresh quota is available.",
-                "-AtEpoch", str(resets_at),
-                "-Once", f"ClaudeReset-{key}-{resets_at}",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=flags,
-        )
-    except Exception:
-        pass
+    # Detached so closing the terminal that spawned it doesn't take the
+    # pending notification down with it.
+    spawn_detached([
+        "powershell",
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-WindowStyle", "Hidden",
+        "-File", NOTIFY_SCRIPT,
+        "-Title", "Claude Code usage reset",
+        "-Message", f"Your {label} usage limit has reset -- fresh quota is available.",
+        "-AtEpoch", str(resets_at),
+        "-Once", f"ClaudeReset-{key}-{resets_at}",
+    ])
 
 
 ctx_pct = (data.get("context_window") or {}).get("used_percentage")
@@ -157,10 +241,10 @@ seven_d_pct = seven_d.get("used_percentage")
 five_h_reset = five_h.get("resets_at")
 seven_d_reset = seven_d.get("resets_at")
 
-state = load_state()
+state = load_json(STATE_PATH)
+state_before = json.dumps(state, sort_keys=True)
 schedule_reset_toast(state, "five_hour", "5-hour", five_h_reset)
 schedule_reset_toast(state, "seven_day", "7-day", seven_d_reset)
-save_state(state)
 
 # Label the context bar with the model actually running this session (e.g.
 # "Fable", "Sonnet", "Opus") instead of a generic "ctx" -- this bar is that
@@ -170,13 +254,51 @@ model_label = (data.get("model") or {}).get("display_name") or "ctx"
 
 line1 = f"{C_USER}┌─[{user}@{host}]─[{C_PATH}{path}{C_USER}]{RESET} {C_ARROW}╼{RESET}"
 
-segments = [
-    segment(model_label, ctx_pct, None),
-    segment("5h", five_h_pct, five_h_reset),
-    segment("7d", seven_d_pct, seven_d_reset),
-]
+counts = issue_counts(path)
 
-line2 = f"{C_ARROW}└─{RESET} " + f" {C_ARROW}│{RESET} ".join(segments)
+
+def build_line2(bar_width, resets, issue_style):
+    segments = [
+        segment(model_label, ctx_pct, None, bar_width, resets),
+        segment("5h", five_h_pct, five_h_reset, bar_width, resets),
+        segment("7d", seven_d_pct, seven_d_reset, bar_width, resets),
+    ]
+    if counts:
+        segments.append(issue_text(counts, issue_style))
+    return f"{C_ARROW}└─{RESET} " + f" {C_ARROW}│{RESET} ".join(segments)
+
+
+BAR_STEPS = tuple(range(BAR_WIDTH, 2, -1)) + (0,)  # 1-2 cells of bar say nothing
+
+
+def fit(budget):
+    """Widest rendering that fits, as (line, choice).
+
+    The bars give way first -- the percentage beside them already says it --
+    then the wording abbreviates, and the reset times go last since nothing
+    else on the line repeats them. Bar width is tried one column at a time so
+    the bars taper as the window narrows instead of jumping between tiers.
+    """
+    for resets in (True, False):
+        for style in ("long", "mid", "short"):
+            # Bars are a luxury of the roomiest rendering only. Offering them
+            # again once the wording has been cut would make the line get
+            # *richer* as the window narrows -- a jump, not a taper.
+            for w in BAR_STEPS if (resets and style == "long") else (0,):
+                line = build_line2(w, resets, style)
+                if visible_len(line) <= budget:
+                    return line, (w, resets, style)
+    return build_line2(0, False, "short"), (0, False, "short")
+
+
+cols = term_width()
+line2, variant = fit(cols - 2)  # margin, so the line never wraps on the last column
+
+# What this render measured and picked -- so "why didn't it shrink?" is
+# answerable from the file instead of by reproducing the terminal.
+state["render"] = {"cols": cols, "used": visible_len(line2), "variant": variant}
+if json.dumps(state, sort_keys=True) != state_before:
+    save_json(state, STATE_PATH)  # refreshInterval ticks every 2s; most say nothing new
 
 print(line1)
 print(line2, end="")

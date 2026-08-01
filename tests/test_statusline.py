@@ -27,8 +27,11 @@ def run(payload, env=None):
         capture_output=True,
         text=True,
         encoding="utf-8",
-        # Don't leave real toast waiters sleeping until the reset time.
-        env={**os.environ, "CLAUDE_STATUSLINE_NO_NOTIFY": "1", **(env or {})},
+        # Don't leave real toast waiters sleeping until the reset time. Pin the
+        # width too, or the fit ladder would shrink the line on a narrow
+        # terminal and the bar assertions below would fail for the wrong reason.
+        env={**os.environ, "CLAUDE_STATUSLINE_NO_NOTIFY": "1",
+             "CLAUDE_STATUSLINE_WIDTH": "200", **(env or {})},
     )
     assert result.returncode == 0, f"exit {result.returncode}: {result.stderr}"
     return result.stdout
@@ -60,6 +63,39 @@ def test_rate_limit_reset_time_rendered():
     payload["rate_limits"] = {"five_hour": {"used_percentage": 61, "resets_at": future}}
     out = ANSI.sub("", run(payload))
     assert "5h[" in out and "61%" in out
+
+
+def test_fit_ladder_never_overflows_and_tapers():
+    """Narrowing the window must shorten the line monotonically, never wrap.
+
+    The percentages are the one thing that survives every step down, so they
+    are asserted at the narrowest width too.
+    """
+    payload = ctx(42)
+    payload["rate_limits"] = {
+        "five_hour": {"used_percentage": 78, "resets_at": int(time.time()) + 3600},
+        "seven_day": {"used_percentage": 93, "resets_at": int(time.time()) + 90000},
+    }
+    def bars_line(w):
+        return ANSI.sub("", run(payload, {"CLAUDE_STATUSLINE_WIDTH": str(w)})).splitlines()[1]
+
+    lengths = []
+    for w in (200, 120, 100, 80, 60, 40):
+        line = bars_line(w)
+        assert len(line) <= w, f"cols={w}: line is {len(line)} wide"
+        assert "42%" in line and "78%" in line and "93%" in line, f"cols={w}: {line}"
+        lengths.append(len(line))
+    assert lengths == sorted(lengths, reverse=True), lengths
+    assert "[" in bars_line(200)        # roomy enough for bars
+    assert "[" not in bars_line(40)     # too narrow -- percentages only
+
+
+def test_issue_status_heuristics():
+    """issue-status.py ships its own self-check -- run it here so CI covers it."""
+    script = os.path.join(ROOT, "issue-status.py")
+    out = subprocess.run([sys.executable, script, "--demo"], capture_output=True,
+                         text=True, encoding="utf-8")
+    assert out.returncode == 0 and "ok" in out.stdout, out.stderr
 
 
 def with_reset(epoch):
@@ -105,6 +141,8 @@ if __name__ == "__main__":
     test_color_thresholds()
     test_missing_data_no_crash()
     test_rate_limit_reset_time_rendered()
+    test_fit_ladder_never_overflows_and_tapers()
+    test_issue_status_heuristics()
     test_only_future_resets_are_armed()
     test_concurrent_waiters_toast_once()
     print("ok")
