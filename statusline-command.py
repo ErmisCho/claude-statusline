@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Status line: custom prompt style (user@host - path) plus color-coded
-# usage bars for context window, 5-hour rate limit, and 7-day rate limit.
+# remaining-availability bars for context window, 5-hour rate limit, and 7-day rate limit.
 # Each rate-limit bar also shows its local reset time, and arms a detached
 # background waiter that fires a Windows toast at the moment that window
 # rolls over -- no focus or keystroke needed, and deduped across every open
@@ -108,10 +108,11 @@ def segment(label, pct, reset_epoch, bar_width=BAR_WIDTH, resets=True):
     """bar_width 0 drops the bar entirely -- the percentage still says it."""
     if pct is None:
         return f"{C_DIM}{label} --{RESET}"
-    c = color_for(pct)
+    c = color_for(pct)  # color still tracks usage: red when little is left
+    avail = max(0, 100 - pct)  # show what's left, not what's spent
     reset_str = format_reset(reset_epoch) if resets else None
     reset_part = f" {C_DIM}↻  {reset_str}{RESET}" if reset_str else ""
-    return f"{c}{label}{bar(pct, bar_width) if bar_width else ' '}{int(pct)}%{RESET}{reset_part}"
+    return f"{c}{label}{bar(avail, bar_width) if bar_width else ' '}{int(avail)}%{RESET}{reset_part}"
 
 
 def term_width():
