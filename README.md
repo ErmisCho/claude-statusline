@@ -19,9 +19,9 @@ elsewhere.
 
 | Segment | What it is |
 |---|---|
-| `Opus 5[████······]42%` | Context-window fill for the model actually running this session. Labelled with the model name, because this is that model's context, not a quota. |
-| `5h[███████···]78% ↻ 20:57` | 5-hour usage window, and the local time it rolls over. |
-| `7d[█████████·]93% ↻ Sun 20:57` | 7-day usage window. Resets more than a day out show the weekday. |
+| `Opus 5[██████····]58%` | Context window left for the model actually running this session. Labelled with the model name, because this is that model's context, not a quota. |
+| `5h[██········]22% ↻ 20:57` | 5-hour quota left, and the local time it rolls over. |
+| `7d[··········]7% ↻ Sun 20:57` | 7-day quota left. Resets more than a day out show the weekday. |
 | `GitHub Issues (12 open : 3 in progress)` | Open issues for the repo you're in. An issue counts as in progress when it has an assignee, an `in-progress` label, or an open PR whose branch/title/body references it. Absent entirely when `gh` can't read the repo. |
 
 There is no per-model quota to show. Anthropic runs one unified usage pool
@@ -84,7 +84,7 @@ installed and authenticated.
 | Knob | Effect |
 |---|---|
 | `BAR_WIDTH` | Widest bar, in characters (default 10). The fit ladder narrows from here. |
-| `color_for()` | The 70% / 90% yellow / red thresholds. |
+| `color_for()` | Yellow / red once 30% / 10% is left. |
 | `bar()` | Fill and empty characters (`█` / `·`) and bracket style. |
 | `ISSUE_TTL` | Seconds before the issue counts are refreshed (default 120). |
 | `CLAUDE_STATUSLINE_WIDTH` | Overrides the detected column count. Useful for testing the narrow renderings. |

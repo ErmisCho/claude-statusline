@@ -42,9 +42,9 @@ def ctx(pct):
 
 
 def test_bar_fill():
-    assert "[··········]" in ANSI.sub("", run(ctx(0)))
+    assert "[██████████]" in ANSI.sub("", run(ctx(0)))
     assert "[█████·····]" in ANSI.sub("", run(ctx(50)))
-    assert "[██████████]" in ANSI.sub("", run(ctx(100)))
+    assert "[··········]" in ANSI.sub("", run(ctx(100)))
 
 
 def test_color_thresholds():
@@ -62,7 +62,7 @@ def test_rate_limit_reset_time_rendered():
     payload = ctx(10)
     payload["rate_limits"] = {"five_hour": {"used_percentage": 61, "resets_at": future}}
     out = ANSI.sub("", run(payload))
-    assert "5h[" in out and "61%" in out
+    assert "5h[" in out and "39%" in out
 
 
 def test_fit_ladder_never_overflows_and_tapers():
@@ -83,7 +83,7 @@ def test_fit_ladder_never_overflows_and_tapers():
     for w in (200, 120, 100, 80, 60, 40):
         line = bars_line(w)
         assert len(line) <= w, f"cols={w}: line is {len(line)} wide"
-        assert "42%" in line and "78%" in line and "93%" in line, f"cols={w}: {line}"
+        assert "58%" in line and "22%" in line and "7%" in line, f"cols={w}: {line}"
         lengths.append(len(line))
     assert lengths == sorted(lengths, reverse=True), lengths
     assert "[" in bars_line(200)        # roomy enough for bars
